@@ -161,8 +161,39 @@
         }
         .toast.show { bottom: 30px; }
 
+        .btn-secondary {
+            background: transparent;
+            border: 1px solid var(--sky);
+            color: var(--navy);
+            font-weight: 800;
+            padding: 14px;
+            width: 100%;
+            border-radius: 60px;
+            cursor: pointer;
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-top: 15px;
+        }
+
+        .menu-btn { margin-bottom: 20px; }
+
+        .ubic-row { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
+        .ubic-row .ubic-lugar { flex: 2; }
+        .ubic-row .ubic-cant { flex: 1; }
+        .btn-remove {
+            background: #ffe5e5; border: 1px solid #ff8a8a; color: #c62828;
+            border-radius: 10px; width: 44px; height: 50px; cursor: pointer; font-weight: 900; flex-shrink: 0;
+        }
+
+        .total-dejado {
+            margin: 10px 0; padding: 12px; border-radius: 12px; font-weight: 900; font-size: 15px;
+            text-align: center; background: #ffe5e5; color: #c62828;
+        }
+        .total-dejado.ok { background: #e3f9ec; color: #1b7a43; }
+
         #login-box { display: block; }
-        #form-box { display: none; }
+        #menu-box, #form-box, #bidones-box { display: none; }
     </style>
 </head>
 <body>
@@ -180,6 +211,52 @@
             <input type="password" id="p" placeholder="Contraseña">
         </div>
         <button class="btn-send" onclick="validar()">INGRESAR</button>
+    </div>
+
+    <!-- PANTALLA MENU -->
+    <div id="menu-box" class="card">
+        <img src="./Suragua-Logotipo-removebg-preview.png" class="logo">
+        <h2>SELECCIONE UNA OPCIÓN</h2>
+        <button class="btn-send menu-btn" onclick="mostrarPantalla('form-box')">CARGA DE RACKS</button>
+        <button class="btn-send menu-btn" onclick="mostrarPantalla('bidones-box')">REPORTE BIDONES</button>
+    </div>
+
+    <!-- PANTALLA REPORTE BIDONES -->
+    <div id="bidones-box" class="card">
+        <img src="./Suragua-Logotipo-removebg-preview.png" class="logo">
+        <h2>REPORTE BIDONES</h2>
+        <hr>
+
+        <div class="row">
+            <div class="col group">
+                <label>VENTA TOTAL</label>
+                <input type="number" id="venta-total" placeholder="Cant." oninput="actualizarTotal()">
+            </div>
+            <div class="col group">
+                <label>PESADA DEL DÍA</label>
+                <input type="number" id="pesada-dia" placeholder="Cant.">
+            </div>
+        </div>
+
+        <div class="group">
+            <label>UBICACIÓN DE LOS BIDONES</label>
+            <div id="ubicaciones" oninput="actualizarTotal()"></div>
+            <div id="total-dejado" class="total-dejado">Total dejado: 0 / Venta total: 0</div>
+            <button class="btn-camera" style="margin: 5px 0 0 0;" onclick="agregarUbicacion()">+ AGREGAR UBICACIÓN</button>
+        </div>
+
+        <input type="file" id="cam-remito" accept="image/*" capture="environment" style="display:none" onchange="fotoBidones('remito')">
+        <button class="btn-camera" onclick="document.getElementById('cam-remito').click()">
+            📸 <span id="txt-remito">FOTO DEL REMITO (OBLIGATORIA)</span>
+        </button>
+
+        <input type="file" id="cam-pesada" accept="image/*" capture="environment" style="display:none" onchange="fotoBidones('pesada')">
+        <button class="btn-camera" onclick="document.getElementById('cam-pesada').click()">
+            📸 <span id="txt-pesada">FOTO DE LA PESADA (OBLIGATORIA)</span>
+        </button>
+
+        <button class="btn-send" onclick="enviarBidones()">ENVIAR REPORTE</button>
+        <button class="btn-secondary" onclick="mostrarPantalla('menu-box')">VOLVER AL MENÚ</button>
     </div>
 
     <!-- PANTALLA DATOS -->
@@ -243,18 +320,21 @@
         </button>
 
         <button class="btn-send" id="btn-final" onclick="enviarDatos()">ENVIAR REPORTE</button>
+        <button class="btn-secondary" onclick="mostrarPantalla('menu-box')">VOLVER AL MENÚ</button>
     </div>
 
     <script>
-        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbydGR9bmqtlqMQq33bh6MBBkc_eKqAhyx4j_1-EP41nqAIYKf2bDW-j8cAeLZ-g6PgXxQ/exec";
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbx5wAqw-0yWeVWNXaREUmfC2UVgihOHPj-ddjuzVPnPhpIOrjS0olw5pl5XHX4TlOUpEw/exec";
         const DB_NAME = "suragua-offline";
         const DB_VERSION = 1;
         const STORE_NAME = "reportes-pendientes";
         let base64Img = "";
+        const fotosBidones = { remito: "", pesada: "" };
+        let nombreOperador = "Ale";
         let sincronizando = false;
 
         if ('serviceWorker' in navigator && window.isSecureContext) {
-            navigator.serviceWorker.register('./service-worker.js?v=4').catch(error => console.error('Service Worker:', error));
+            navigator.serviceWorker.register('./service-worker.js?v=6').catch(error => console.error('Service Worker:', error));
         }
 
         function abrirBaseDatos() {
@@ -368,11 +448,117 @@
             const passInput = document.getElementById('p').value;
 
             if((userInput === "ALE" || userInput === "1234") && passInput === "1234") {
-                document.getElementById('login-box').style.display = 'none';
-                document.getElementById('form-box').style.display = 'block';
+                nombreOperador = (userInput === "ALE") ? "Ale" : "Operador";
+                mostrarPantalla('menu-box');
             } else { 
                 alert("Acceso denegado"); 
             }
+        }
+
+        function mostrarPantalla(id) {
+            ['login-box', 'menu-box', 'form-box', 'bidones-box'].forEach(p => {
+                document.getElementById(p).style.display = (p === id) ? 'block' : 'none';
+            });
+            if (id === 'bidones-box' && !document.querySelector('#ubicaciones .ubic-row')) agregarUbicacion();
+        }
+
+        function agregarUbicacion() {
+            const fila = document.createElement('div');
+            fila.className = 'ubic-row';
+            fila.innerHTML = `
+                <input type="text" class="ubic-lugar" placeholder="Ubicación">
+                <input type="number" class="ubic-cant" placeholder="Cant.">
+                <button class="btn-remove" type="button">✕</button>`;
+            fila.querySelector('.btn-remove').onclick = () => { fila.remove(); actualizarTotal(); };
+            document.getElementById('ubicaciones').appendChild(fila);
+        }
+
+        function calcularTotalDejado() {
+            return [...document.querySelectorAll('#ubicaciones .ubic-cant')]
+                .reduce((suma, input) => suma + (Number(input.value) || 0), 0);
+        }
+
+        function actualizarTotal() {
+            const total = calcularTotalDejado();
+            const venta = Number(document.getElementById('venta-total').value) || 0;
+            const caja = document.getElementById('total-dejado');
+            caja.innerText = `Total dejado: ${total} / Venta total: ${venta}`;
+            caja.classList.toggle('ok', venta > 0 && total === venta);
+        }
+
+        function fotoBidones(tipo) {
+            const file = document.getElementById('cam-' + tipo).files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                fotosBidones[tipo] = reader.result;
+                document.getElementById('txt-' + tipo).innerText = (tipo === 'remito' ? 'FOTO DEL REMITO' : 'FOTO DE LA PESADA') + ' ✓';
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function enviarBidones() {
+            const ventaTotal = document.getElementById('venta-total').value;
+            const pesadaDia = document.getElementById('pesada-dia').value;
+            const ubicaciones = [];
+            for (const fila of document.querySelectorAll('#ubicaciones .ubic-row')) {
+                const ubicacion = fila.querySelector('.ubic-lugar').value.trim();
+                const cantidad = fila.querySelector('.ubic-cant').value;
+                if (!ubicacion && cantidad === '') continue;
+                if (!ubicacion || cantidad === '') return alert("Cada ubicación debe tener nombre y cantidad.");
+                ubicaciones.push({ ubicacion, cantidad });
+            }
+            if (ventaTotal === '' || pesadaDia === '' || !ubicaciones.length) {
+                return alert("Completá venta total, pesada del día y al menos una ubicación.");
+            }
+            const totalDejado = calcularTotalDejado();
+            if (totalDejado !== Number(ventaTotal)) {
+                return alert(`El total dejado en las ubicaciones (${totalDejado}) no coincide con la venta total (${ventaTotal}).`);
+            }
+            if (!fotosBidones.remito || !fotosBidones.pesada) {
+                return alert("Faltan las fotos obligatorias del remito y de la pesada.");
+            }
+
+            const payload = {
+                tipo: 'reporte_bidones',
+                ventaTotal,
+                pesadaDia,
+                ubicaciones,
+                totalDejado,
+                operador: nombreOperador,
+                fotoRemito: fotosBidones.remito,
+                fotoPesada: fotosBidones.pesada
+            };
+
+            document.getElementById('venta-total').value = "";
+            document.getElementById('pesada-dia').value = "";
+            document.getElementById('ubicaciones').innerHTML = "";
+            agregarUbicacion();
+            actualizarTotal();
+            fotosBidones.remito = "";
+            fotosBidones.pesada = "";
+            document.getElementById('cam-remito').value = "";
+            document.getElementById('cam-pesada').value = "";
+            document.getElementById('txt-remito').innerText = "FOTO DEL REMITO (OBLIGATORIA)";
+            document.getElementById('txt-pesada').innerText = "FOTO DE LA PESADA (OBLIGATORIA)";
+
+            guardarPendiente(payload).then(() => {
+                if (!navigator.onLine) {
+                    mostrarToast("✓ Guardado para enviar luego", "#ffcc00");
+                    return;
+                }
+                mostrarToast("Enviando en segundo plano...", "#00f2ff");
+                sincronizarPendientes().then((enviado) => {
+                    if (enviado) {
+                        mostrarToast("✓ Enviado con éxito", "#00ffaa");
+                    } else {
+                        mostrarToast("Reporte guardado; queda pendiente de sincronización", "#ffcc00");
+                    }
+                });
+            }).catch(error => {
+                console.error("Error al guardar:", error);
+                mostrarToast("⚠ No se pudo guardar el reporte", "#ff4444");
+            });
         }
 
         function fotoTomada() {
