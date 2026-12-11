@@ -95,6 +95,19 @@ test('registra el rack una vez y conserva visitas iguales con distinto ID', () =
   assert.equal(hojas.RACKS.rows[1][0].toISOString(), base.fechaVisita);
 });
 
+test('recupera un rack registrado en FRAME para una nueva visita', () => {
+  const { hojas, context, enviar, base } = crearServidor();
+  hojas.SECTORES.appendRow(['FRAME']);
+  const visita = { ...base, rack: '2', sector: 'FRAME', lugar: 'Col F22', capacidad: 68 };
+  assert.equal(enviar(visita).ok, true);
+  const catalogo = JSON.parse(context.doGet({ parameter: { accion: 'catalogo' } }));
+  const rack = catalogo.racks.find(item => item.numero === '2');
+  assert.deepEqual(rack, { numero: '2', sector: 'FRAME', lugar: 'Col F22', capacidad: 68 });
+  assert.equal(enviar({ ...visita, idReporte: 'visita-2', nuevoRack: false }).ok, true);
+  assert.equal(hojas.CATALOGO_RACKS.rows.length, 2);
+  assert.equal(hojas.RACKS.rows.length, 3);
+});
+
 test('mover un rack cambia su sector actual sin borrar visitas', () => {
   const { hojas, context, enviar, base } = crearServidor();
   assert.equal(enviar(base).ok, true);

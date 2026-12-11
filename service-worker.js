@@ -1,4 +1,4 @@
-const CACHE_NAME = 'suragua-pro-v7';
+const CACHE_NAME = 'suragua-pro-v8';
 const APP_FILES = [
     './',
     './index.html',

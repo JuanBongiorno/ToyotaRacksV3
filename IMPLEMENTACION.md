@@ -16,7 +16,7 @@ Probar primero con una copia de la planilla y un rack de prueba. El backend debe
 - Los repartidores pueden agregar sectores desde la aplicación y registrar el número, ubicación y capacidad de un rack al cargar su primera reposición. El número debe ser único entre todos los sectores.
 - `CATALOGO_RACKS` contiene `Número de rack`, `Sector`, `Ubicación` y `Capacidad`. Para mover un rack, cambiar su sector en esa hoja por uno existente en `SECTORES`; también se pueden corregir su ubicación y capacidad. No cambiar el número del rack, ya que identifica su historial.
 - Usar formato de texto para los números de rack, especialmente si tienen ceros iniciales. `prepararSistema` lo configura al crear la hoja.
-- Los reportes pendientes quedan en el dispositivo y se reintentan al recuperar la conexión. Un cambio en la ficha de un rack mientras haya reportes pendientes puede requerir revisión del administrador; no borrar los datos del navegador mientras existan pendientes.
+- Los reportes se guardan primero en el dispositivo y se envían en segundo plano mientras la aplicación está abierta. Se pueden cargar más reportes durante el envío; los pendientes se reintentan al abrir la aplicación o recuperar la conexión. Consultar el estado de sincronización antes de cerrar la aplicación y no borrar los datos del navegador mientras existan pendientes. Un cambio en la ficha de un rack mientras haya reportes pendientes puede requerir revisión del administrador.
 
 ## Resúmenes en la planilla
 
@@ -40,4 +40,4 @@ El proyecto actual conserva el mecanismo de acceso existente. El inicio de sesi�
 
 ## Pruebas locales
 
-Con Node.js instalado: `node --test .\tests\apps-script.test.cjs`
+Con Node.js instalado: `node --test .\tests\frontend.test.cjs .\tests\apps-script.test.cjs`

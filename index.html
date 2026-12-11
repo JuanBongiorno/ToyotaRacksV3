@@ -221,6 +221,7 @@
     <div id="menu-box" class="card">
         <img src="./Suragua-Logotipo-removebg-preview.png" class="logo">
         <h2>SELECCIONE UNA OPCIÓN</h2>
+        <div class="timestamp estado-red" aria-live="polite">Sincronizado</div>
         <button class="btn-send menu-btn" onclick="mostrarPantalla('form-box')">CARGA DE RACKS</button>
         <button class="btn-send menu-btn" onclick="mostrarPantalla('bidones-box')">REPORTE BIDONES</button>
     </div>
@@ -229,6 +230,7 @@
     <div id="bidones-box" class="card">
         <img src="./Suragua-Logotipo-removebg-preview.png" class="logo">
         <h2>REPORTE BIDONES</h2>
+        <div class="timestamp estado-red" aria-live="polite">Sincronizado</div>
         <hr>
 
         <div class="row">
@@ -259,7 +261,7 @@
             📸 <span id="txt-pesada">FOTO DE LA PESADA (OBLIGATORIA)</span>
         </button>
 
-        <button class="btn-send" onclick="enviarBidones()">ENVIAR REPORTE</button>
+        <button class="btn-send" id="btn-bidones" onclick="enviarBidones()">ENVIAR REPORTE</button>
         <button class="btn-secondary" onclick="mostrarPantalla('menu-box')">VOLVER AL MENÚ</button>
     </div>
 
@@ -273,7 +275,7 @@
             <label>FECHA Y HORA ACTUAL</label>
             <div class="timestamp" id="reloj">Cargando fecha...</div>
         </div>
-        <div class="timestamp" id="estado-red" aria-live="polite">Sincronizado</div>
+        <div class="timestamp estado-red" aria-live="polite">Sincronizado</div>
 
         <div class="group">
             <label for="sector">SECTOR</label>
@@ -352,11 +354,13 @@
         let base64Img = "";
         const fotosBidones = { remito: "", pesada: "" };
         let nombreOperador = "Ale";
-        let sincronizando = false;
+        let sincronizando = null;
+        let sincronizacionSolicitada = false;
+        let revisionCatalogo = 0;
         let catalogo = { sectores: [], racks: [] };
 
         if ('serviceWorker' in navigator && window.isSecureContext) {
-            navigator.serviceWorker.register('./service-worker.js?v=7').catch(error => console.error('Service Worker:', error));
+            navigator.serviceWorker.register('./service-worker.js?v=8').catch(error => console.error('Service Worker:', error));
         }
 
         function abrirBaseDatos() {
@@ -381,19 +385,23 @@
 
         async function quitarPendiente(id) {
             const db = await abrirBaseDatos();
-            await new Promise((resolve, reject) => {
-                const transaction = db.transaction(STORE_NAME, 'readwrite');
-                transaction.objectStore(STORE_NAME).delete(id);
-                transaction.oncomplete = resolve;
-                transaction.onerror = () => reject(transaction.error);
-            });
-            db.close();
+            try {
+                await new Promise((resolve, reject) => {
+                    const transaction = db.transaction(STORE_NAME, 'readwrite');
+                    transaction.objectStore(STORE_NAME).delete(id);
+                    transaction.oncomplete = resolve;
+                    transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error('Transacción cancelada'));
+                });
+            } finally {
+                db.close();
+            }
         }
 
         function actualizarEstado(mensaje, color) {
-            const estado = document.getElementById('estado-red');
-            estado.innerText = mensaje;
-            estado.style.color = color || '';
+            document.querySelectorAll('.estado-red').forEach(estado => {
+                estado.innerText = mensaje;
+                estado.style.color = color || '';
+            });
         }
 
         function claveRack(numero) {
@@ -475,6 +483,7 @@
             try {
                 await guardarPendiente({ tipo: 'crear_sector', version: 2, sector: nombre });
                 catalogo.sectores.push(nombre);
+                revisionCatalogo++;
                 guardarCatalogo();
                 mostrarSectores();
                 document.getElementById('sector').value = nombre;
@@ -538,8 +547,10 @@
                 return;
             }
             try {
+                const revision = revisionCatalogo;
                 const data = await consultarCatalogo();
                 const pendientes = await obtenerPendientes();
+                if (revision !== revisionCatalogo) return actualizarCatalogo();
                 const racks = data.racks.slice();
                 const sectores = data.sectores.slice();
                 pendientes.forEach(({ payload }) => {
@@ -553,6 +564,7 @@
                     }
                 });
                 catalogo = { sectores, racks };
+                revisionCatalogo++;
                 const guardado = guardarCatalogo();
                 mostrarSectores();
                 if (guardado) estado.textContent = sectores.length ? 'Sectores y racks actualizados.' : 'No hay sectores configurados. Agregá uno para comenzar.';
@@ -580,55 +592,75 @@
                     throw new Error('Respuesta del servidor no OK: ' + response.status + ' - ' + respuestaTexto);
                 }
 
-                if (/^\s*Error:/i.test(respuestaTexto)) throw new Error(respuestaTexto);
-                if (respuestaTexto.trim().startsWith('{')) {
-                    const resultado = JSON.parse(respuestaTexto);
-                    if (!resultado.ok) throw new Error(resultado.error || 'El servidor rechazó el reporte');
+                let resultado;
+                try {
+                    resultado = JSON.parse(respuestaTexto);
+                } catch (error) {
+                    throw new Error('El servidor no confirmó el reporte');
                 }
+                if (!resultado || resultado.ok !== true) throw new Error((resultado && resultado.error) || 'El servidor rechazó el reporte');
                 return true;
             } finally {
                 clearTimeout(timeoutId);
             }
         }
 
-        async function sincronizarPendientes() {
-            if (sincronizando || !navigator.onLine) return false;
-            sincronizando = true;
+        function sincronizarPendientes() {
+            if (!navigator.onLine) return Promise.resolve(false);
+            if (sincronizando) {
+                sincronizacionSolicitada = true;
+                return sincronizando;
+            }
+            sincronizando = procesarPendientes().finally(() => {
+                sincronizando = null;
+                if (sincronizacionSolicitada && navigator.onLine) {
+                    sincronizarPendientes().then(actualizarCatalogo);
+                }
+            });
+            return sincronizando;
+        }
+
+        async function procesarPendientes() {
             let enviados = 0;
             let fallidos = 0;
             try {
-                const pendientes = await obtenerPendientes();
-                pendientes.sort((a, b) => Number(b.payload.tipo === 'crear_sector') - Number(a.payload.tipo === 'crear_sector') ||
-                    Number(Boolean(b.payload.nuevoRack)) - Number(Boolean(a.payload.nuevoRack)));
-                let servidorVerificado = false;
-                let ultimoError = '';
-                for (const pendiente of pendientes) {
-                    try {
-                        if ((pendiente.payload.tipo === 'reposicion_rack' || pendiente.payload.tipo === 'crear_sector') && !servidorVerificado) {
-                            await consultarCatalogo();
-                            servidorVerificado = true;
+                do {
+                    sincronizacionSolicitada = false;
+                    fallidos = 0;
+                    const pendientes = await obtenerPendientes();
+                    pendientes.sort((a, b) => Number(b.payload.tipo === 'crear_sector') - Number(a.payload.tipo === 'crear_sector') ||
+                        Number(Boolean(b.payload.nuevoRack)) - Number(Boolean(a.payload.nuevoRack)));
+                    let servidorVerificado = false;
+                    let ultimoError = '';
+                    for (const pendiente of pendientes) {
+                        try {
+                            if ((pendiente.payload.tipo === 'reposicion_rack' || pendiente.payload.tipo === 'crear_sector') && !servidorVerificado) {
+                                await consultarCatalogo();
+                                servidorVerificado = true;
+                            }
+                            await enviarAlServidor({ ...pendiente.payload, idReporte: pendiente.id });
+                            await quitarPendiente(pendiente.id);
+                            if (pendiente.payload.tipo === 'crear_sector' || pendiente.payload.nuevoRack) revisionCatalogo++;
+                            enviados++;
+                        } catch (error) {
+                            console.error('Error enviando reporte pendiente:', error);
+                            ultimoError = error.message;
+                            fallidos++;
                         }
-                        await enviarAlServidor({ ...pendiente.payload, idReporte: pendiente.id });
-                        await quitarPendiente(pendiente.id);
-                        enviados++;
-                    } catch (error) {
-                        console.error('Error enviando reporte pendiente:', error);
-                        ultimoError = error.message;
-                        fallidos++;
                     }
-                }
-                if (fallidos > 0) {
-                    actualizarEstado(`${enviados} enviados, ${fallidos} pendientes: ${ultimoError}`, '#c62828');
-                } else {
-                    actualizarEstado(pendientes.length ? 'Pendientes sincronizados' : 'Sincronizado', '#00ffaa');
-                }
+                    if (!sincronizacionSolicitada) {
+                        if (fallidos > 0) {
+                            actualizarEstado(`${enviados} enviados, ${fallidos} pendientes: ${ultimoError}`, '#c62828');
+                        } else {
+                            actualizarEstado(enviados ? 'Pendientes sincronizados' : 'Sincronizado', '#00ffaa');
+                        }
+                    }
+                } while (sincronizacionSolicitada && navigator.onLine);
                 return fallidos === 0;
             } catch (error) {
                 console.error('Sincronización:', error);
-                actualizarEstado('Sin señal: reporte guardado', '#ffcc00');
+                actualizarEstado('No se pudieron leer los reportes pendientes: ' + error.message, '#c62828');
                 return false;
-            } finally {
-                sincronizando = false;
             }
         }
 
@@ -636,9 +668,12 @@
             sincronizarPendientes().then(actualizarCatalogo);
         });
         window.addEventListener('offline', () => actualizarEstado('Sin señal: reportes en espera', '#ffcc00'));
-        setInterval(sincronizarPendientes, 30000);
+        setInterval(() => {
+            if (!sincronizando) sincronizarPendientes();
+        }, 30000);
         cargarCatalogoGuardado();
         mostrarSectores();
+        if (!navigator.onLine) actualizarEstado('Sin señal: reportes en espera', '#ffcc00');
         sincronizarPendientes().then(actualizarCatalogo);
 
         setInterval(() => {
@@ -703,7 +738,7 @@
             reader.readAsDataURL(file);
         }
 
-        function enviarBidones() {
+        async function enviarBidones() {
             const ventaTotal = document.getElementById('venta-total').value;
             const pesadaDia = document.getElementById('pesada-dia').value;
             const ubicaciones = [];
@@ -736,35 +771,30 @@
                 fotoPesada: fotosBidones.pesada
             };
 
-            document.getElementById('venta-total').value = "";
-            document.getElementById('pesada-dia').value = "";
-            document.getElementById('ubicaciones').innerHTML = "";
-            agregarUbicacion();
-            actualizarTotal();
-            fotosBidones.remito = "";
-            fotosBidones.pesada = "";
-            document.getElementById('cam-remito').value = "";
-            document.getElementById('cam-pesada').value = "";
-            document.getElementById('txt-remito').innerText = "FOTO DEL REMITO (OBLIGATORIA)";
-            document.getElementById('txt-pesada').innerText = "FOTO DE LA PESADA (OBLIGATORIA)";
+            const boton = document.getElementById('btn-bidones');
+            if (boton.disabled) return;
+            boton.disabled = true;
+            try {
+                await guardarPendiente(payload);
+                document.getElementById('venta-total').value = "";
+                document.getElementById('pesada-dia').value = "";
+                document.getElementById('ubicaciones').innerHTML = "";
+                agregarUbicacion();
+                actualizarTotal();
+                fotosBidones.remito = "";
+                fotosBidones.pesada = "";
+                document.getElementById('cam-remito').value = "";
+                document.getElementById('cam-pesada').value = "";
+                document.getElementById('txt-remito').innerText = "FOTO DEL REMITO (OBLIGATORIA)";
+                document.getElementById('txt-pesada').innerText = "FOTO DE LA PESADA (OBLIGATORIA)";
 
-            guardarPendiente(payload).then(() => {
-                if (!navigator.onLine) {
-                    mostrarToast("✓ Guardado para enviar luego", "#ffcc00");
-                    return;
-                }
-                mostrarToast("Enviando en segundo plano...", "#00f2ff");
-                sincronizarPendientes().then((enviado) => {
-                    if (enviado) {
-                        mostrarToast("✓ Enviado con éxito", "#00ffaa");
-                    } else {
-                        mostrarToast("Reporte guardado; queda pendiente de sincronización", "#ffcc00");
-                    }
-                });
-            }).catch(error => {
+                iniciarEnvioEnSegundoPlano();
+            } catch (error) {
                 console.error("Error al guardar:", error);
                 mostrarToast("⚠ No se pudo guardar el reporte", "#ff4444");
-            });
+            } finally {
+                boton.disabled = false;
+            }
         }
 
         function fotoTomada() {
@@ -791,14 +821,28 @@
 
         async function guardarPendiente(payload) {
             const db = await abrirBaseDatos();
-            await new Promise((resolve, reject) => {
-                const transaction = db.transaction(STORE_NAME, 'readwrite');
-                transaction.objectStore(STORE_NAME).put({ id: crypto.randomUUID(), payload });
-                transaction.oncomplete = resolve;
-                transaction.onerror = () => reject(transaction.error);
-            });
-            db.close();
+            try {
+                await new Promise((resolve, reject) => {
+                    const transaction = db.transaction(STORE_NAME, 'readwrite');
+                    transaction.objectStore(STORE_NAME).put({ id: crypto.randomUUID(), payload });
+                    transaction.oncomplete = resolve;
+                    transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error('Transacción cancelada'));
+                });
+            } finally {
+                db.close();
+            }
             return true;
+        }
+
+        function iniciarEnvioEnSegundoPlano() {
+            if (!navigator.onLine) {
+                actualizarEstado('Sin señal: reporte en espera', '#ffcc00');
+                mostrarToast('Guardado para enviar luego', '#ffcc00');
+                return;
+            }
+            actualizarEstado('Enviando reportes en segundo plano...', '#00f2ff');
+            mostrarToast('Guardado; enviando en segundo plano', '#00f2ff');
+            sincronizarPendientes().then(actualizarCatalogo);
         }
 
         async function enviarDatos() {
@@ -833,7 +877,7 @@
             if (btnEnviar.disabled) return;
             btnEnviar.disabled = true;
             btnEnviar.style.opacity = '0.7';
-            btnEnviar.innerText = 'ENVIANDO...';
+            btnEnviar.innerText = 'GUARDANDO...';
 
             const payload = {
                 tipo: 'reposicion_rack',
@@ -855,6 +899,7 @@
                 await guardarPendiente(payload);
                 if (nuevoRack) {
                     catalogo.racks.push({ numero: rack, sector, lugar, capacidad: Number(capacidad) });
+                    revisionCatalogo++;
                     guardarCatalogo();
                 }
                 document.getElementById('rack-nuevo').value = '';
@@ -868,15 +913,7 @@
                 actualizarRacks();
                 document.getElementById('rack-select').value = rack;
                 seleccionarRack();
-                if (!navigator.onLine) {
-                    actualizarEstado('Sin señal: reporte en espera', '#ffcc00');
-                    mostrarToast("✓ Guardado para enviar luego", "#ffcc00");
-                    return;
-                }
-                mostrarToast("Enviando en segundo plano...", "#00f2ff");
-                const enviado = await sincronizarPendientes();
-                mostrarToast(enviado ? "✓ Enviado con éxito" : "Reporte guardado; queda pendiente de sincronización", enviado ? "#00ffaa" : "#ffcc00");
-                await actualizarCatalogo();
+                iniciarEnvioEnSegundoPlano();
             } catch (error) {
                 console.error("Error al guardar:", error);
                 mostrarToast("⚠ No se pudo guardar el reporte", "#ff4444");
