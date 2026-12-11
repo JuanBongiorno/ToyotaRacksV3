@@ -1,9 +1,10 @@
-const CACHE_NAME = 'suragua-pro-v6';
+const CACHE_NAME = 'suragua-pro-v7';
 const APP_FILES = [
     './',
     './index.html',
     './Suragua-Logotipo-removebg-preview.png',
-    './akira-hojo-ZxGdri2EWzk-unsplash (1).jpg'
+    './akira-hojo-ZxGdri2EWzk-unsplash (1).jpg',
+    './fondo1.1.png'
 ];
 
 self.addEventListener('install', event => {
@@ -23,6 +24,7 @@ self.addEventListener('activate', event => {
 // HTML siempre se pide a red primero para no quedar atrapados con una versión vieja con bugs; el resto usa cache-first.
 self.addEventListener('fetch', event => {
     if (event.request.method !== 'GET') return;
+    if (new URL(event.request.url).origin !== self.location.origin) return;
 
     if (event.request.mode === 'navigate' || event.request.destination === 'document') {
         event.respondWith(

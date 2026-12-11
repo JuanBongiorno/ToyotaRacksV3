@@ -19,7 +19,7 @@
             margin: 0;
             padding: 20px;
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-            background: linear-gradient(135deg, #ffffff 0%, #e8f7ff 55%, #c9ebfa 100%);
+            background: linear-gradient(rgba(6, 27, 49, 0.35), rgba(6, 27, 49, 0.35)), url('./fondo1.1.png') center / cover fixed no-repeat;
             display: flex;
             justify-content: center;
             align-items: center;
@@ -65,7 +65,7 @@
         label { font-size: 12px; color: var(--navy); font-weight: 800; text-transform: uppercase; margin-bottom: 10px; display: block; letter-spacing: 1px; }
 
         /* AJUSTE PARA QUE LOS INPUTS SEAN SIEMPRE AZUL OSCURO Y NO BLANCO */
-        input, textarea {
+        input, textarea, select {
             width: 100%;
             padding: 16px;
             border-radius: 12px;
@@ -192,6 +192,10 @@
         }
         .total-dejado.ok { background: #e3f9ec; color: #1b7a43; }
 
+        .catalog-status { font-size: 13px; margin: -12px 0 20px; text-align: left; }
+        #nuevo-rack-box, #nuevo-sector-box { display: none; }
+        input[readonly] { background: #e8f7ff !important; }
+
         #login-box { display: block; }
         #menu-box, #form-box, #bidones-box { display: none; }
     </style>
@@ -272,29 +276,45 @@
         <div class="timestamp" id="estado-red" aria-live="polite">Sincronizado</div>
 
         <div class="group">
-            <label>NÚMERO DE RACK</label>
-            <input type="text" id="rack" placeholder="Ingrese nro de rack (Ej: 000)">
+            <label for="sector">SECTOR</label>
+            <select id="sector" onchange="cambiarSector()">
+                <option value="">Seleccionar sector</option>
+            </select>
+            <button type="button" class="btn-secondary" onclick="mostrarNuevoSector()">+ AGREGAR SECTOR</button>
         </div>
-
+        <div id="nuevo-sector-box" class="group">
+            <label for="sector-nuevo">NOMBRE DEL SECTOR NUEVO</label>
+            <input type="text" id="sector-nuevo" placeholder="Nombre del sector">
+            <button type="button" id="btn-guardar-sector" class="btn-secondary" onclick="crearSector()">GUARDAR SECTOR</button>
+            <button type="button" class="btn-secondary" onclick="ocultarNuevoSector()">CANCELAR</button>
+        </div>
+        <div class="catalog-status" id="estado-catalogo" aria-live="polite">Cargando sectores y racks...</div>
+        <div class="group">
+            <label for="rack-select">RACK</label>
+            <select id="rack-select" onchange="seleccionarRack(true)" disabled>
+                <option value="">Seleccionar rack</option>
+            </select>
+        </div>
+        <div id="nuevo-rack-box" class="group">
+            <label for="rack-nuevo">NÚMERO DE RACK NUEVO</label>
+            <input type="text" id="rack-nuevo" placeholder="Ej: 000">
+        </div>
+        <div class="group">
+            <label for="lugar">UBICACIÓN DEL RACK</label>
+            <input type="text" id="lugar" placeholder="Ubicación" readonly>
+        </div>
+        <div class="group">
+            <label for="capacidad">CAPACIDAD TOTAL DEL RACK (BIDONES)</label>
+            <input type="number" id="capacidad" placeholder="Capacidad" min="1" step="1" readonly>
+        </div>
         <div class="row">
             <div class="col group">
-                <label>BIDONES LLENOS</label>
-                <input type="number" id="llenos" placeholder="Cant.">
+                <label for="llenos">BIDONES LLENOS REPUESTOS</label>
+                <input type="number" id="llenos" placeholder="Cant." min="0" step="1">
             </div>
             <div class="col group">
-                <label>BIDONES VACÍOS</label>
-                <input type="number" id="vacios" placeholder="Cant.">
-            </div>
-        </div>
-
-        <div class="row">
-            <div class="col group">
-                <label>SECTOR</label>
-                <input type="text" id="sector" placeholder="Sector">
-            </div>
-            <div class="col group">
-                <label>LUGAR</label>
-                <input type="text" id="lugar" placeholder="Lugar">
+                <label for="vacios">BIDONES VACÍOS RETIRADOS</label>
+                <input type="number" id="vacios" placeholder="Cant." min="0" step="1">
             </div>
         </div>
 
@@ -324,17 +344,19 @@
     </div>
 
     <script>
-        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbx5wAqw-0yWeVWNXaREUmfC2UVgihOHPj-ddjuzVPnPhpIOrjS0olw5pl5XHX4TlOUpEw/exec";
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycby-DJXVrT-0vkPlqg7mLdvLpuo6FDsdnI_6jQDumcyKUfCwfagBAinY83PGqC5J0kjlQA/exec";
         const DB_NAME = "suragua-offline";
         const DB_VERSION = 1;
         const STORE_NAME = "reportes-pendientes";
+        const CATALOG_KEY = "suragua-catalogo-v1";
         let base64Img = "";
         const fotosBidones = { remito: "", pesada: "" };
         let nombreOperador = "Ale";
         let sincronizando = false;
+        let catalogo = { sectores: [], racks: [] };
 
         if ('serviceWorker' in navigator && window.isSecureContext) {
-            navigator.serviceWorker.register('./service-worker.js?v=6').catch(error => console.error('Service Worker:', error));
+            navigator.serviceWorker.register('./service-worker.js?v=7').catch(error => console.error('Service Worker:', error));
         }
 
         function abrirBaseDatos() {
@@ -374,6 +396,172 @@
             estado.style.color = color || '';
         }
 
+        function claveRack(numero) {
+            return String(numero).trim().toUpperCase();
+        }
+
+        function cargarCatalogoGuardado() {
+            try {
+                const guardado = JSON.parse(localStorage.getItem(CATALOG_KEY) || 'null');
+                if (guardado && Array.isArray(guardado.sectores) && Array.isArray(guardado.racks)) catalogo = guardado;
+            } catch (error) {
+                console.error('Error al leer el catálogo guardado:', error);
+            }
+        }
+
+        function guardarCatalogo() {
+            try {
+                localStorage.setItem(CATALOG_KEY, JSON.stringify(catalogo));
+                return true;
+            } catch (error) {
+                console.error('Error al guardar el catálogo:', error);
+                document.getElementById('estado-catalogo').textContent = 'No se pudo guardar el catálogo para usarlo sin conexión.';
+                return false;
+            }
+        }
+
+        function opcion(select, valor, texto) {
+            select.add(new Option(texto, valor));
+        }
+
+        function mostrarSectores() {
+            const select = document.getElementById('sector');
+            const seleccionado = select.value;
+            select.replaceChildren();
+            opcion(select, '', 'Seleccionar sector');
+            catalogo.sectores.forEach(sector => opcion(select, sector, sector));
+            select.value = catalogo.sectores.find(sector => claveRack(sector) === claveRack(seleccionado)) || '';
+            actualizarRacks();
+        }
+
+        function actualizarRacks() {
+            const sector = document.getElementById('sector').value;
+            const select = document.getElementById('rack-select');
+            const seleccionado = select.value;
+            select.replaceChildren();
+            opcion(select, '', 'Seleccionar rack');
+            catalogo.racks.filter(rack => rack.sector === sector).forEach(rack => opcion(select, rack.numero, rack.numero));
+            if (sector) opcion(select, '__nuevo__', '+ Registrar un rack nuevo');
+            select.disabled = !sector;
+            select.value = [...select.options].some(item => item.value === seleccionado) ? seleccionado : '';
+            seleccionarRack();
+        }
+
+        function cambiarSector() {
+            document.getElementById('rack-select').value = '';
+            actualizarRacks();
+        }
+
+        function mostrarNuevoSector() {
+            document.getElementById('nuevo-sector-box').style.display = 'block';
+            document.getElementById('sector-nuevo').focus();
+        }
+
+        function ocultarNuevoSector() {
+            document.getElementById('nuevo-sector-box').style.display = 'none';
+            document.getElementById('sector-nuevo').value = '';
+        }
+
+        async function crearSector() {
+            const nombre = document.getElementById('sector-nuevo').value.trim();
+            if (!nombre) return alert('Ingresá el nombre del sector.');
+            if (/^[=+\-@]/.test(nombre)) return alert('El nombre del sector no puede empezar con =, +, - o @.');
+            if (catalogo.sectores.some(sector => claveRack(sector) === claveRack(nombre))) {
+                return alert('Ese sector ya existe. Seleccionalo en la lista.');
+            }
+            const boton = document.getElementById('btn-guardar-sector');
+            if (boton.disabled) return;
+            boton.disabled = true;
+            try {
+                await guardarPendiente({ tipo: 'crear_sector', version: 2, sector: nombre });
+                catalogo.sectores.push(nombre);
+                guardarCatalogo();
+                mostrarSectores();
+                document.getElementById('sector').value = nombre;
+                cambiarSector();
+                ocultarNuevoSector();
+                if (!navigator.onLine) {
+                    actualizarEstado('Sin señal: sector en espera de sincronización', '#ffcc00');
+                    mostrarToast('Sector guardado para enviar luego', '#ffcc00');
+                    return;
+                }
+                const enviado = await sincronizarPendientes();
+                mostrarToast(enviado ? 'Sector guardado' : 'Sector guardado; queda pendiente de sincronización', enviado ? '#00ffaa' : '#ffcc00');
+                await actualizarCatalogo();
+            } catch (error) {
+                console.error('Error al guardar el sector:', error);
+                mostrarToast('No se pudo guardar el sector', '#ff4444');
+            } finally {
+                boton.disabled = false;
+            }
+        }
+
+        function seleccionarRack(cambioManual) {
+            const numero = document.getElementById('rack-select').value;
+            const nuevo = numero === '__nuevo__';
+            const rack = catalogo.racks.find(item => item.numero === numero && item.sector === document.getElementById('sector').value);
+            document.getElementById('nuevo-rack-box').style.display = nuevo ? 'block' : 'none';
+            const lugar = document.getElementById('lugar');
+            const capacidad = document.getElementById('capacidad');
+            lugar.readOnly = !nuevo;
+            capacidad.readOnly = !nuevo;
+            if (nuevo && cambioManual) {
+                document.getElementById('rack-nuevo').value = '';
+                lugar.value = '';
+                capacidad.value = '';
+            } else if (!nuevo) {
+                lugar.value = rack ? rack.lugar : '';
+                capacidad.value = rack ? rack.capacidad : '';
+            }
+        }
+
+        async function consultarCatalogo() {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 15000);
+            try {
+                const response = await fetch(WEB_APP_URL + '?accion=catalogo', { cache: 'no-store', signal: controller.signal });
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                const data = await response.json();
+                if (!data.ok || data.version !== 2 || !Array.isArray(data.sectores) || !Array.isArray(data.racks)) {
+                    throw new Error(data.error || 'El servidor no tiene la versión necesaria');
+                }
+                return data;
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+
+        async function actualizarCatalogo() {
+            const estado = document.getElementById('estado-catalogo');
+            if (!navigator.onLine) {
+                estado.textContent = catalogo.sectores.length ? 'Sin conexión: usando el catálogo guardado en este dispositivo.' : 'Sin conexión y sin catálogo guardado. Conectate para cargar los sectores.';
+                return;
+            }
+            try {
+                const data = await consultarCatalogo();
+                const pendientes = await obtenerPendientes();
+                const racks = data.racks.slice();
+                const sectores = data.sectores.slice();
+                pendientes.forEach(({ payload }) => {
+                    if (payload.tipo === 'crear_sector' && !sectores.some(sector => claveRack(sector) === claveRack(payload.sector))) {
+                        sectores.push(payload.sector);
+                    }
+                    if (payload.tipo === 'reposicion_rack' && payload.nuevoRack &&
+                        !racks.some(rack => claveRack(rack.numero) === claveRack(payload.rack))) {
+                        const sector = sectores.find(item => claveRack(item) === claveRack(payload.sector)) || payload.sector;
+                        racks.push({ numero: payload.rack, sector, lugar: payload.lugar, capacidad: payload.capacidad });
+                    }
+                });
+                catalogo = { sectores, racks };
+                const guardado = guardarCatalogo();
+                mostrarSectores();
+                if (guardado) estado.textContent = sectores.length ? 'Sectores y racks actualizados.' : 'No hay sectores configurados. Agregá uno para comenzar.';
+            } catch (error) {
+                console.error('Error al actualizar catálogo:', error);
+                estado.textContent = (catalogo.sectores.length ? 'Se usan datos guardados. ' : 'No se pudo cargar el catálogo. ') + error.message;
+            }
+        }
+
         async function enviarAlServidor(payload) {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 45000);
@@ -392,7 +580,11 @@
                     throw new Error('Respuesta del servidor no OK: ' + response.status + ' - ' + respuestaTexto);
                 }
 
-                console.log('Respuesta Apps Script:', respuestaTexto);
+                if (/^\s*Error:/i.test(respuestaTexto)) throw new Error(respuestaTexto);
+                if (respuestaTexto.trim().startsWith('{')) {
+                    const resultado = JSON.parse(respuestaTexto);
+                    if (!resultado.ok) throw new Error(resultado.error || 'El servidor rechazó el reporte');
+                }
                 return true;
             } finally {
                 clearTimeout(timeoutId);
@@ -406,18 +598,27 @@
             let fallidos = 0;
             try {
                 const pendientes = await obtenerPendientes();
+                pendientes.sort((a, b) => Number(b.payload.tipo === 'crear_sector') - Number(a.payload.tipo === 'crear_sector') ||
+                    Number(Boolean(b.payload.nuevoRack)) - Number(Boolean(a.payload.nuevoRack)));
+                let servidorVerificado = false;
+                let ultimoError = '';
                 for (const pendiente of pendientes) {
                     try {
-                        await enviarAlServidor(pendiente.payload);
+                        if ((pendiente.payload.tipo === 'reposicion_rack' || pendiente.payload.tipo === 'crear_sector') && !servidorVerificado) {
+                            await consultarCatalogo();
+                            servidorVerificado = true;
+                        }
+                        await enviarAlServidor({ ...pendiente.payload, idReporte: pendiente.id });
                         await quitarPendiente(pendiente.id);
                         enviados++;
                     } catch (error) {
                         console.error('Error enviando reporte pendiente:', error);
+                        ultimoError = error.message;
                         fallidos++;
                     }
                 }
                 if (fallidos > 0) {
-                    actualizarEstado(`${enviados} enviados, ${fallidos} pendientes`, '#ffcc00');
+                    actualizarEstado(`${enviados} enviados, ${fallidos} pendientes: ${ultimoError}`, '#c62828');
                 } else {
                     actualizarEstado(pendientes.length ? 'Pendientes sincronizados' : 'Sincronizado', '#00ffaa');
                 }
@@ -431,10 +632,14 @@
             }
         }
 
-        window.addEventListener('online', sincronizarPendientes);
+        window.addEventListener('online', () => {
+            sincronizarPendientes().then(actualizarCatalogo);
+        });
         window.addEventListener('offline', () => actualizarEstado('Sin señal: reportes en espera', '#ffcc00'));
         setInterval(sincronizarPendientes, 30000);
-        sincronizarPendientes();
+        cargarCatalogoGuardado();
+        mostrarSectores();
+        sincronizarPendientes().then(actualizarCatalogo);
 
         setInterval(() => {
             const options = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' };
@@ -460,6 +665,7 @@
                 document.getElementById(p).style.display = (p === id) ? 'block' : 'none';
             });
             if (id === 'bidones-box' && !document.querySelector('#ubicaciones .ubic-row')) agregarUbicacion();
+            if (id === 'form-box') actualizarCatalogo();
         }
 
         function agregarUbicacion() {
@@ -595,18 +801,29 @@
             return true;
         }
 
-        function enviarDatos() {
+        async function enviarDatos() {
             if(!base64Img) return alert("Falta capturar la foto obligatoria.");
 
-            const rack = document.getElementById('rack').value.trim();
+            const seleccion = document.getElementById('rack-select').value;
+            const nuevoRack = seleccion === '__nuevo__';
+            const rack = nuevoRack ? document.getElementById('rack-nuevo').value.trim() : seleccion;
             const llenos = document.getElementById('llenos').value;
             const vacios = document.getElementById('vacios').value;
-            const sector = document.getElementById('sector').value.trim();
+            const sector = document.getElementById('sector').value;
             const lugar = document.getElementById('lugar').value.trim();
+            const capacidad = document.getElementById('capacidad').value;
             const operadorSeleccionado = document.getElementById('operador-select').value;
             const observaciones = document.getElementById('obs').value;
-            if(!rack || llenos === '' || vacios === '' || !sector || !lugar) {
-                return alert("Completá rack, llenos, vacíos, sector y lugar antes de enviar.");
+            if(!rack || !sector || !lugar || capacidad === '' || llenos === '' || vacios === '') {
+                return alert("Completá sector, rack, ubicación, capacidad, llenos y vacíos antes de enviar.");
+            }
+            if (rack === '__nuevo__' || (nuevoRack && catalogo.racks.some(item => claveRack(item.numero) === claveRack(rack)))) {
+                return alert("Ese número de rack ya existe. Seleccionalo en su sector.");
+            }
+            if (!Number.isSafeInteger(Number(capacidad)) || Number(capacidad) < 1 ||
+                !Number.isSafeInteger(Number(llenos)) || Number(llenos) < 0 ||
+                !Number.isSafeInteger(Number(vacios)) || Number(vacios) < 0) {
+                return alert("La capacidad debe ser un entero positivo y las cantidades enteros no negativos.");
             }
             if(!operadorSeleccionado) {
                 return alert("Seleccioná el operador responsable.");
@@ -618,57 +835,56 @@
             btnEnviar.style.opacity = '0.7';
             btnEnviar.innerText = 'ENVIANDO...';
 
-            // El Apps Script escribe estas dos claves en columnas invertidas (OPERADOR <- observaciones, OBSERVACIONES <- operador)
             const payload = {
+                tipo: 'reposicion_rack',
+                version: 2,
                 rack,
                 llenos,
                 vacios,
                 sector,
                 lugar,
-                operador: observaciones,
-                observaciones: operadorSeleccionado,
+                capacidad: Number(capacidad),
+                nuevoRack,
+                fechaVisita: new Date().toISOString(),
+                operador: operadorSeleccionado,
+                observaciones,
                 imagen: base64Img
             };
 
-            document.getElementById('rack').value = "";
-            document.getElementById('llenos').value = "";
-            document.getElementById('vacios').value = "";
-            document.getElementById('sector').value = "";
-            document.getElementById('lugar').value = "";
-            document.getElementById('obs').value = "";
-            document.getElementById('operador-select').value = "";
-            base64Img = "";
-            
-            const btnFoto = document.getElementById('btn-foto');
-            btnFoto.classList.remove('ready');
-            document.getElementById('cam-text').innerText = "CAPTURAR FOTO";
-
-            guardarPendiente(payload).then((guardado) => {
-                if (!guardado) {
-                    mostrarToast("Este reporte ya estaba guardado", "#ffcc00");
-                    return;
+            try {
+                await guardarPendiente(payload);
+                if (nuevoRack) {
+                    catalogo.racks.push({ numero: rack, sector, lugar, capacidad: Number(capacidad) });
+                    guardarCatalogo();
                 }
+                document.getElementById('rack-nuevo').value = '';
+                document.getElementById('llenos').value = '';
+                document.getElementById('vacios').value = '';
+                document.getElementById('obs').value = '';
+                document.getElementById('operador-select').value = '';
+                document.getElementById('camera').value = '';
+                base64Img = '';
+                document.getElementById('cam-text').innerText = 'TOMAR FOTO OBLIGATORIA';
+                actualizarRacks();
+                document.getElementById('rack-select').value = rack;
+                seleccionarRack();
                 if (!navigator.onLine) {
                     actualizarEstado('Sin señal: reporte en espera', '#ffcc00');
                     mostrarToast("✓ Guardado para enviar luego", "#ffcc00");
                     return;
                 }
                 mostrarToast("Enviando en segundo plano...", "#00f2ff");
-                sincronizarPendientes().then((enviado) => {
-                    if (enviado) {
-                        mostrarToast("✓ Enviado con éxito", "#00ffaa");
-                    } else {
-                        mostrarToast("Reporte guardado; queda pendiente de sincronización", "#ffcc00");
-                    }
-                });
-            }).catch(error => {
+                const enviado = await sincronizarPendientes();
+                mostrarToast(enviado ? "✓ Enviado con éxito" : "Reporte guardado; queda pendiente de sincronización", enviado ? "#00ffaa" : "#ffcc00");
+                await actualizarCatalogo();
+            } catch (error) {
                 console.error("Error al guardar:", error);
                 mostrarToast("⚠ No se pudo guardar el reporte", "#ff4444");
-            }).finally(() => {
+            } finally {
                 btnEnviar.disabled = false;
                 btnEnviar.style.opacity = '1';
                 btnEnviar.innerText = 'ENVIAR REPORTE';
-            });
+            }
         }
     </script>
 </body>

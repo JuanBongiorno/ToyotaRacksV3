@@ -1,0 +1,138 @@
+Necesito adaptar este proyecto, que es la web de consulta de Toyota, para mostrar las reposiciones de bidones organizadas por sector. Revisá primero el código y reutilizá la estructura existente. Implementá la solución, no solamente un diseño.
+
+CONTEXTO
+
+Tenemos otra aplicación para los repartidores que guarda los datos en Google Sheets mediante Google Apps Script.
+
+Los repartidores:
+- Entran mediante un QR general.
+- Seleccionan un sector y un rack.
+- Pueden crear sectores y registrar racks nuevos.
+- Al registrar un rack, guardan su número único, sector, ubicación y capacidad total.
+- En cada reposición registran llenos entregados, vacíos retirados, operador, observaciones, foto y fecha y hora.
+- Pueden trabajar sin conexión y sincronizar después.
+
+Esta web de Toyota debe ser de consulta, sin permitir modificar las reposiciones ni administrar los racks.
+
+PANTALLA PRINCIPAL
+
+Mostrar una lista o cuadrícula de tarjetas con el nombre de cada sector, por ejemplo FRAME y CANOPY SUR.
+
+Los sectores deben obtenerse de los datos compartidos, no estar escritos manualmente en el código. Los nuevos sectores deben aparecer al actualizar la información, incluso si todavía no tienen reposiciones.
+
+Cada tarjeta permitirá abrir el detalle del sector. Debe ser fácil volver al listado.
+
+DETALLE DEL SECTOR
+
+En la parte superior mostrar:
+- Nombre del sector.
+- Cantidad actual de racks.
+- Total de bidones llenos entregados durante el período seleccionado.
+- Total de bidones vacíos retirados durante ese mismo período.
+
+Agregar filtros de fecha desde y hasta, inclusivos. El período inicial será desde el primer día del mes hasta hoy. Los totales y el detalle deben corresponder exactamente a esos filtros.
+
+Debajo mostrar:
+1. Los racks actuales del sector, con número, ubicación y capacidad total.
+2. El historial de reposiciones, de más reciente a más antigua.
+
+Cada reposición debe incluir:
+- Fecha y hora, destacadas con fondo celeste.
+- Número de rack.
+- Sector y ubicación registrados en la visita.
+- Capacidad total del rack en esa visita.
+- Bidones llenos entregados.
+- Bidones vacíos retirados.
+- Operador.
+- Observaciones.
+- Acceso a la foto real; si no puede previsualizarse desde Drive, permitir abrir el enlace original.
+
+La capacidad del rack es independiente de las cantidades repuestas. Los totales de entregas y retiros no representan el stock actual ni el consumo exacto. Usar nombres claros y no presentar esos datos como agua disponible.
+
+ESTRUCTURA DE GOOGLE SHEETS
+
+SECTORES:
+Columna A: nombre del sector, con encabezado en la primera fila.
+
+CATALOGO_RACKS:
+Una fila por rack:
+- A: Número de rack.
+- B: Sector actual.
+- C: Ubicación actual.
+- D: Capacidad total.
+
+RACKS:
+Una fila por reposición:
+- A: Fecha y hora de la visita.
+- B: Número de rack.
+- C: Bidones llenos entregados.
+- D: Bidones vacíos retirados.
+- E: Sector registrado en la visita.
+- F: Ubicación registrada en la visita.
+- G: Operador.
+- H: Observaciones.
+- I: URL de la foto en Drive.
+- J: ID único del reporte.
+- K: Capacidad total al momento de la visita.
+
+Para este nuevo módulo, incluir únicamente las filas con ID de reporte y capacidad válida mayor que cero. No incorporar automáticamente registros antiguos sin esos datos ni borrar el historial existente.
+
+Las pestañas "Sector - ..." son vistas generadas para consultar en la planilla. No usarlas como fuente de datos de la web: relacionar SECTORES, CATALOGO_RACKS y RACKS.
+
+REGLA IMPORTANTE: TRASLADO DE RACKS
+
+El número de rack es su identificador único y debe conservarse como texto, incluidos los ceros iniciales.
+
+Si cambia de sector en CATALOGO_RACKS, todo su historial debe acompañarlo al nuevo sector. Por eso:
+- Agrupar las reposiciones según el sector actual del catálogo.
+- No filtrar únicamente por la columna E de RACKS.
+- Mantener visibles el sector y la ubicación históricos de cada visita, sin sobrescribirlos.
+
+INTEGRACIÓN DISPONIBLE
+
+URL actual de Apps Script:
+https://script.google.com/macros/s/AKfycby-DJXVrT-0vkPlqg7mLdvLpuo6FDsdnI_6jQDumcyKUfCwfagBAinY83PGqC5J0kjlQA/exec
+
+Actualmente solo existe esta consulta GET:
+?accion=catalogo
+
+Respuesta:
+{
+  "ok": true,
+  "version": 2,
+  "sectores": ["FRAME", "CANOPY SUR"],
+  "racks": [
+    {
+      "numero": "001",
+      "sector": "FRAME",
+      "lugar": "Entrada",
+      "capacidad": 12
+    }
+  ]
+}
+
+Este endpoint no devuelve las reposiciones. No inventes un endpoint existente ni supongas que el catálogo contiene el historial.
+
+Revisá cómo este proyecto consulta actualmente Google Sheets. Reutilizá una integración segura si existe. Si es necesario ampliar Apps Script, prepará los cambios compatibles y explicá cómo desplegarlos, sin romper el catálogo, las cargas POST ni los resúmenes utilizados por los repartidores.
+
+Adjuntaré el AppsScript.gs actual como referencia para esa integración.
+
+CALIDAD Y VERIFICACIÓN
+
+- Mantener el estilo visual existente y un diseño usable en celular.
+- Mostrar estados de carga, errores y ausencia de registros.
+- Un error de conexión no debe mostrarse como cero entregas ni como ausencia de visitas.
+- Respetar la zona horaria configurada en la planilla y usar un formato de fecha inequívoco en la API.
+- No considerar que no hubo visita solo porque todavía no existe un reporte sincronizado.
+- Proteger el acceso a la información; un login validado solo en el navegador no es autorización.
+- No realizar escrituras de prueba en producción sin mi autorización.
+
+Verificar especialmente:
+1. Aparición de nuevos sectores.
+2. Racks sin visitas.
+3. Totales y detalle coincidentes para el período elegido.
+4. Inclusión completa del último día del filtro.
+5. Traslado del historial cuando un rack cambia de sector.
+6. Visualización de ubicación, capacidad, observaciones y foto.
+
+Al finalizar, indicá qué implementaste, qué pruebas ejecutaste y qué pasos de configuración o despliegue faltan.
